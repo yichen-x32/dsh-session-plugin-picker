@@ -6,7 +6,7 @@
 
 - `gh auth status` 显示已登录 `yichen-x32`（需要 `repo`、`workflow` scope）。
 - `npm whoami` 显示已登录 npm 账号（包名 `dsh-session-plugin-picker` 归属该账号）。
-- 本机没有 git 时，用 `gh` 建仓库 + Node 的 `isomorphic-git` 推送（见文末「没有 git 的机器」）。
+- 本机 git 由 DSH 自带但不在默认 PATH 上，用前先导出（见文末「本机 git：DSH 自带，需要加 PATH」）。
 
 ## 1. 改版本
 
@@ -93,7 +93,7 @@ dsh plugin remove dsh-session-plugin-picker --profile publish-check
 - 运行级取值：`待测`、`agent`、`✅`、`✅(自报)`；新条目从 `待测` 起步，往表末尾追加一行。
 - 未在 `PLUGINS.md` 登记的插件，会被每日 02:00 的 `dsh-plugin` topic 扫描收进 `PLUGINS-ALL.md`（全量轨），但登记轨仍需自己开 PR。
 
-### 提交流程（两个目录通用）
+### 提交流程（备选：gh api，没有本地 clone 时）
 
 ```bash
 # fork 已存在；先同步 fork 的 main
@@ -108,14 +108,46 @@ gh api -X POST repos/<upstream-owner>/<repo>/pulls --input <pr.json>
 - 验收：`gh pr view <n> --repo <owner>/<repo> --json files,changedFiles` 应为 1 个文件、只有新增行。
 - 已知 PR：awesome-dsh-plugin #22566、Oh-My-DSH #56、dsh-plugin-radar #2149。
 
-## 没有 git 的机器
+## 本机 git：DSH 自带，需要加 PATH
 
-本机未安装 git 时用 Node 的 `isomorphic-git`：
+这台机器上的 `git` 由 DSH 的 Bash 环境（winuxcmd）自带，版本 `git version 2.56.0.windows.4.niugit`，
+但**不在默认 PATH 上**：直接敲 `git --version` 会报 `git: command not found`，
+`gh release create` / `gh pr create` 也会报 `unable to find git executable in PATH`（gh 本身在 `C:/Program Files/GitHub CLI/gh.exe`，是好的）。
 
-1. `gh repo create yichen-x32/dsh-session-plugin-picker --public`
-2. `npm i isomorphic-git@1` 到临时目录，写脚本 `git.init({defaultBranch:'main'})` → `git.add` → `git.commit({author:{name:'yichen-x32',email:'yichen-x32@users.noreply.github.com'}})` → `git.push({force:true, onAuth:()=>({username:'x-access-token',password:token})})`，token 取 `gh auth token`。
-3. 必须用 `node --use-system-ca` 运行（本机 TLS 有代理根证书，否则 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`）。
+先把它找出来（中间的 hash 目录随 DSH 版本变化，不要写死）：
 
+```bash
+find ~/.dsh/dsh-ops/shells -maxdepth 8 -iname git.exe
+# 例：~/.dsh/dsh-ops/shells/niubash-prepared/<hash>/winuxcmd/usr/bin/git.exe
+```
+
+每开一个新 shell 先导出，之后 git / gh 都正常：
+
+```bash
+GIT_BIN="$(dirname "$(find ~/.dsh/dsh-ops/shells -maxdepth 8 -iname git.exe | head -1)")"
+export PATH="$GIT_BIN:$PATH"
+git --version   # git version 2.56.0.windows.4.niugit
+gh release view v0.3.0 --json tagName,isDraft   # 不再报找不到 git
+```
+
+## PR 流程（首选真 git）
+
+本机有 git 时，投稿社区目录就按普通 GitHub 流程走：
+
+```bash
+gh repo fork <upstream-owner>/<repo> --clone
+cd <repo>
+git switch -c add-yichen-x32-session-plugin-picker
+# 只改允许手改的文件：Oh-My-DSH → data/curated.json；dsh-plugin-radar → PLUGINS.md
+git add -A && git commit -m "catalog: add yichen-x32/dsh-session-plugin-picker (devtools)"
+git push -u origin add-yichen-x32-session-plugin-picker
+gh pr create --base main --head add-yichen-x32-session-plugin-picker \
+  --title "catalog: add yichen-x32/dsh-session-plugin-picker (devtools)" \
+  --body-file <pr-body.md>
+```
+
+§7 里那套 `gh api` + Contents API（先 `git/refs` 建分支，再 `PUT` 文件，最后 `POST pulls`）
+是没有本地 clone、或不便在本地开工作目录时的**备选**，不是默认路线；两条路效果一样，同一次投稿只用一条。
 
 ## npm 发布踩过的坑（本机实测）
 
