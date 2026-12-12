@@ -115,3 +115,14 @@ gh api -X POST repos/<upstream-owner>/<repo>/pulls --input <pr.json>
 1. `gh repo create yichen-x32/dsh-session-plugin-picker --public`
 2. `npm i isomorphic-git@1` 到临时目录，写脚本 `git.init({defaultBranch:'main'})` → `git.add` → `git.commit({author:{name:'yichen-x32',email:'yichen-x32@users.noreply.github.com'}})` → `git.push({force:true, onAuth:()=>({username:'x-access-token',password:token})})`，token 取 `gh auth token`。
 3. 必须用 `node --use-system-ca` 运行（本机 TLS 有代理根证书，否则 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`）。
+
+
+## npm 发布踩过的坑（本机实测）
+
+1. **PowerShell 拦 npm.ps1**：直接敲 `npm ...` 会报 `因为在此系统上禁止运行脚本 …PSSecurityException`。一律用 `D:/Program Files/nodejs/npm.cmd`（或 `cmd /c npm ...`），或当前会话 `Set-ExecutionPolicy -Scope Process Bypass`。
+2. **token 赋值必须整体加引号**：`npm.cmd config set "//registry.npmjs.org/:_authToken=npm_xxx" --location=user`。漏引号会把占位符原样写进 `~/.npmrc`，之后报 `Bearer 粘贴你的token is not a legal HTTP header value`。也可用 granular token（勾 publish 权限，或勾 bypass 2FA 免得 EOTP）。
+3. **新包首发会出现 `0.0.0-stage`**：对从未发布过的包名做 staged publish 时，npm 先发一个 "Temporary package placeholder for staged publishing"，真实版本要批准后才公开。这不是失败：`npm stage list` 看待批版本、`npm stage approve` 批准；也可以直接 `GET https://registry.npmjs.org/<pkg>/<version>` 核实。需要 npm CLI ≥ 11.15.0 / Node ≥ 22.14.0。
+4. **packument 有传播延迟**：刚 publish 完 `npm view <pkg> version` 可能 404 或只返回占位版，等几十秒再查；`npm view <pkg>@<version> dist.tarball` 应指向 registry.npmjs.org。
+5. **pnpm 的 24 小时规则**：`dsh plugin add` 走 pnpm，新版本 24h 内默认被挡。写成 `dsh plugin --profile x add <pkg>@<ver>` 后，pnpm 会自动把该版本记进 profile 的 `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude`，不需要额外参数。
+6. **`--profile` 必须写在子命令之前**：`dsh plugin --profile publish-check add <pkg>`；写成 `dsh plugin add --profile ...` 会报 `required option --profile <name> not specified`。
+7. **不要试图再起一个 web profile 做验证**：`dsh --profile x web --port N` 在本机静默不绑定端口（可能被单实例锁挡住）。验证方式：`dsh --profile x --dump-config` 看插件层是否就位，再把已安装目录里的 index.js/client.js 拷到临时目录、配 `test/smoke.mjs` 进程内跑（本插件 ALL GREEN），或用 `GET /session-plugins/api?scope=pending` 量能力包数量。
