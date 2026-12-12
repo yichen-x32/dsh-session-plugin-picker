@@ -124,11 +124,17 @@ find ~/.dsh/dsh-ops/shells -maxdepth 8 -iname git.exe
 每开一个新 shell 先导出，之后 git / gh 都正常：
 
 ```bash
-GIT_BIN="$(dirname "$(find ~/.dsh/dsh-ops/shells -maxdepth 8 -iname git.exe | head -1)")"
-export PATH="$GIT_BIN:$PATH"
-git --version   # git version 2.56.0.windows.4.niugit
-gh release view v0.3.0 --json tagName,isDraft   # 不再报找不到 git
+GITDIR=~/.dsh/dsh-ops/shells/niubash-prepared/<hash>/winuxcmd/usr/bin
+# 给 git 的 PATH 必须是 Windows 风格（分号分隔、反斜杠）。用 /c/... 或冒号分隔时，
+# git 的 ! 型 credential helper 会报 "no shell found on PATH"，push 变成 401。
+export PATH='C:\Users\<你>\.dsh\dsh-ops\shells\niubash-prepared\<hash>\winuxcmd\usr\bin;C:\Windows\System32;C:\Program Files\GitHub CLI'
+"$GITDIR/git.exe" --version                    # git version 2.56.0.windows.4.niugit
+"$GITDIR/git.exe" push origin main             # gh 认证由 credential helper 自动带上
+"`C:/Program Files/GitHub CLI/gh.exe`" release view v0.3.0 --json tagName,isDraft
 ```
+
+（PATH 是 Windows 风格时 bash 里按名字找不到 `git` / `gh`，所以要写绝对路径调用；
+`GITDIR` 只是给 bash 定位 exe 用。）
 
 ## PR 流程（首选真 git）
 
