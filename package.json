@@ -1,0 +1,56 @@
+{
+  "name": "dsh-session-plugin-picker",
+  "version": "0.3.0",
+  "type": "module",
+  "description": "Per-conversation capability picker for the DeepSeek Harness: choose which tools a single session can see, grouped into capability packs, without touching the global profile.",
+  "license": "MIT",
+  "author": "yichen-x32",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yichen-x32/dsh-session-plugin-picker.git"
+  },
+  "homepage": "https://github.com/yichen-x32/dsh-session-plugin-picker#readme",
+  "bugs": {
+    "url": "https://github.com/yichen-x32/dsh-session-plugin-picker/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "dsh": ">=0.2.1-rc.2 <0.3.0-0",
+    "node": ">=20"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "session",
+    "tools",
+    "capability",
+    "picker"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

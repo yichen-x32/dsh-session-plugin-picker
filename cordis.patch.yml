@@ -1,0 +1,18 @@
+# dsh-session-plugin-picker — 装在 profile 里的会话级工具开关。
+- insert:
+    - id: dsh-session-plugin-picker
+      name: dsh-session-plugin-picker
+      inject: [tools]
+      config:
+        # 状态存放位置，默认 ~/.dsh/session-plugin-picker/state.json
+        # stateFile: C:/Users/you/.dsh/session-plugin-picker/state.json
+        # 永不隐藏、也不在面板里出现的工具（core 包已自动包含 run_code/meta_search/meta_invoke/subagent_tools）
+        reserved: [run_code]
+        # 子代理策略：inherit（默认，继承父会话隐藏集）| all（子代理不受限）
+        # subagentPolicy: inherit
+        # 「新会话工具」一次性预设的有效期（毫秒），默认 30 分钟
+        # pendingTtlMs: 1800000
+        # 能力包（分组视图）整体覆盖；默认 11 个包见 README，模式以 * 结尾表示前缀匹配
+        # packages:
+        #   - { id: core, name: 核心对话, emoji: "🧠", desc: 运行代码、按需检索/调用其他能力的入口, always: true, match: [run_code, meta_search, meta_invoke, subagent_tools] }
+        #   - { id: image, name: 生图, emoji: "🎨", desc: 生成、批量生成、编辑图片、拆图层与取灵感, match: [generate_image, generate_images, edit_image, decompose_image_layers, find_inspiration, canvas_state, view_canvas] }
