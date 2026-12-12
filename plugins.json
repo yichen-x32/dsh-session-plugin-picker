@@ -1,0 +1,24 @@
+{
+  "name": "dsh-session-plugin-picker (self-hosted catalog)",
+  "updated": "2026-12-12",
+  "categories": {
+    "tools": {
+      "zh": "工具与能力",
+      "en": "Tools & capabilities"
+    }
+  },
+  "plugins": [
+    {
+      "name": "dsh-session-plugin-picker",
+      "url": "https://github.com/yichen-x32/dsh-session-plugin-picker",
+      "npm": "dsh-session-plugin-picker",
+      "category": [
+        "tools"
+      ],
+      "description": {
+        "zh": "会话级工具开关：每个会话自己决定模型能看到哪些工具，按能力包分组勾选，不改 profile、不影响其它会话。",
+        "en": "Per-conversation tool picker for the DeepSeek Harness: each session chooses which capabilities its model can see, grouped into capability packs, without touching the global profile."
+      }
+    }
+  ]
+}
