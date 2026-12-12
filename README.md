@@ -142,8 +142,19 @@ pnpm add file:C:/path/to/session-plugin-picker
 
 然后在 profile 的 `cordis.patch.yml` 里按本仓库的 `cordis.patch.yml` 插入一行，重启应用。
 
+## 发布与收录
+
+| 渠道 | 入口 |
+| --- | --- |
+| npm | `dsh-session-plugin-picker` |
+| DSH 插件市场 | [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)（收录 PR #22566） |
+| Oh-My-DSH | [like-study1/Oh-My-DSH](https://github.com/like-study1/Oh-My-DSH)（收录 PR #56，`data/curated.json` / devtools） |
+| dsh-plugin-radar | [AdamPlatin123/dsh-plugin-radar](https://github.com/AdamPlatin123/dsh-plugin-radar)（登记 PR #2149，`PLUGINS.md` 单插件表） |
+
+各目录的提交规范与发版顺序见 [`docs/RELEASING.md`](docs/RELEASING.md)。
+
 ## 已知限制
 
-- 空白新会话页没有可追加的列表槽（`conversation.input.*` 都要求 `sessionId`），所以按钮靠量输入框位置贴过去；窗口极端缩放下会退回右下角。
+- 空白新会话页其实带一个草稿 `sessionId`，所以按钮直接挂在 `conversation.input.left`，与「工作区修改 / AI 控制电脑」同排；`conversation.hero.frame` 的浮层只是兜底（槽位被别的插件占满时用它贴着输入框走）。
 - 工具描述很长时面板只显示两行，悬停可看全文。
 - 面板文案目前只有中文。
