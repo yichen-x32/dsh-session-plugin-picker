@@ -1,4 +1,4 @@
-# 发布流程 / Releasing
+﻿# 发布流程 / Releasing
 
 本项目同时发布到三个地方：GitHub 仓库、npm 包、DSH 插件市场（awesome-dsh-plugin）。
 
@@ -24,8 +24,8 @@ node test/smoke.mjs    # 全部断言应为 ALL GREEN
 
 ```bash
 git add -A
-git commit -m "release: v0.3.0"
-git tag v0.3.0
+git commit -m "release: v0.4.0"
+git tag v0.4.0
 git push origin main
 git push --tags
 ```
@@ -44,7 +44,7 @@ npm view dsh-session-plugin-picker version dist.tarball
 ## 4. GitHub Release
 
 ```bash
-gh release create v0.3.0 --title "v0.3.0" --notes-file <(printf '%s\n' "- 变更 1" "- 变更 2")
+gh release create v0.4.0 --title "v0.4.0" --notes-file <(printf '%s\n' "- 变更 1" "- 变更 2")
 ```
 
 不挂 tarball 附件：安装走 npm，附件只会过期。
@@ -130,7 +130,7 @@ GITDIR=~/.dsh/dsh-ops/shells/niubash-prepared/<hash>/winuxcmd/usr/bin
 export PATH='C:\Users\<你>\.dsh\dsh-ops\shells\niubash-prepared\<hash>\winuxcmd\usr\bin;C:\Windows\System32;C:\Program Files\GitHub CLI'
 "$GITDIR/git.exe" --version                    # git version 2.56.0.windows.4.niugit
 "$GITDIR/git.exe" push origin main             # gh 认证由 credential helper 自动带上
-"`C:/Program Files/GitHub CLI/gh.exe`" release view v0.3.0 --json tagName,isDraft
+"`C:/Program Files/GitHub CLI/gh.exe`" release view v0.4.0 --json tagName,isDraft
 ```
 
 （PATH 是 Windows 风格时 bash 里按名字找不到 `git` / `gh`，所以要写绝对路径调用；

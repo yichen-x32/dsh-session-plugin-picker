@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-plugin-picker",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "description": "Per-conversation capability picker for the DeepSeek Harness: choose which tools a single session can see, grouped into capability packs, without touching the global profile.",
   "license": "MIT",
@@ -17,7 +17,7 @@
     "access": "public"
   },
   "engines": {
-    "dsh": ">=0.2.1-rc.2 <0.3.0-0",
+    "dsh": ">=0.3.0-rc.1 <0.4.0-0",
     "node": ">=20"
   },
   "exports": {
@@ -29,6 +29,7 @@
     "index.js",
     "client.js",
     "cordis.patch.yml",
+    "docs",
     "README.md",
     "LICENSE"
   ],

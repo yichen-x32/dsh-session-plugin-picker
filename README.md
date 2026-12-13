@@ -34,8 +34,13 @@ dsh plugin add link "$(pwd)/dsh-session-plugin-picker"
 ## 它怎么做到
 
 DSH 里插件是 profile 级装载的，没有「按会话挂载整包插件」的接口。本插件做的是会话级的**能力开关**：
-宿主侧包一层 `ctx.tools.resolve(context)`，按 `context.agent.session.id` 过滤模型见到的工具集；
-面板只是这份过滤规则的可视化与持久化。勾掉的工具，模型在该会话里看不到定义、也调不动。
+在 `agent/created` 时取该会话的 Agent，用它的 scoped 上下文 `agent.ctx.tools.restrict({ deny })`
+把勾掉的工具从模型视野里过滤掉；状态一变就重算并对所有活动会话重新 restrict（集合不变则跳过），
+会话销毁时撤销句柄。面板只是这份过滤规则的可视化与持久化。勾掉的工具，模型在该会话里看不到定义、
+也调不动——因为过滤发生在工具注册表层，而不是渲染层。
+
+> 需要 DSH `>= 0.3.0-rc.1`。0.3 起 `ctx.tools.resolve()` 被注册表的 `restrict()` 取代，
+> 旧版插件（`0.3.0` 及以前）在 0.3.x 上不会生效，请升级到 `0.4.0`。
 
 解析顺序：
 
@@ -152,6 +157,9 @@ pnpm add file:C:/path/to/session-plugin-picker
 | dsh-plugin-radar | [AdamPlatin123/dsh-plugin-radar](https://github.com/AdamPlatin123/dsh-plugin-radar)（登记 PR #2149，`PLUGINS.md` 单插件表） |
 
 各目录的提交规范与发版顺序见 [`docs/RELEASING.md`](docs/RELEASING.md)。
+
+DSH 版本升级后怎么跟着改、`engines.dsh` 怎么钉、测试怎么跑，见
+[`docs/COMPAT.md`](docs/COMPAT.md)。
 
 ## 已知限制
 

@@ -1,8 +1,11 @@
 /**
- * dsh-session-plugin-picker — 让每个会话自己决定能看见哪些工具（v4）。
+ * dsh-session-plugin-picker — 让每个会话自己决定能看见哪些工具（v5）。
  *
  * 解析顺序：显式会话记录 > 父会话继承（子代理） > pending（一次性） > 新会话默认 > 无。
  * 能力包 = 显式配置 + 自动归组（mcp__<server>__x / <prefix>_x）；always 的工具关不掉。
+ *
+ * v5（DSH >= 0.3.0-rc.1）：会话级屏蔽改用 agent.ctx.tools.restrict({ deny })；
+ * 旧的 tools.resolve() 包装与 ctx.tools.schemas() 在 v0.2.3-alpha.2 已整组移除。
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -66,15 +69,6 @@ const PRESETS = [
   { id: 'web', name: '查资料', keep: ['core', 'search'], hint: '核心 + 联网检索' },
   { id: 'all', name: '全开', keep: null, hint: '不做任何隐藏' },
 ]
-
-/** cordis 的 symbols.original 用来改到服务本体而不是代理对象上。 */
-let cordisSymbols = null
-try {
-  const mod = await import('@deepseek-ai/cordis')
-  cordisSymbols = mod.symbols ?? (mod.default && mod.default.symbols) ?? null
-} catch {
-  cordisSymbols = null
-}
 
 function dshHome() {
   const raw = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
@@ -145,6 +139,19 @@ function estimateTokens(schema) {
   return Math.ceil(text.length / 4)
 }
 
+/** ToolDefinition（0.3 起 ctx.tools.getAll() 返回）→ 面板用的精简 schema 视图。 */
+function schemasFrom(definition) {
+  if (definition === null || typeof definition !== 'object') return null
+  const name = typeof definition.name === 'string' ? definition.name : ''
+  if (name.length === 0) return null
+  const parameters = definition.parameters !== null && typeof definition.parameters === 'object' ? definition.parameters : {}
+  return {
+    name,
+    description: typeof definition.description === 'string' ? definition.description : '',
+    parameters,
+  }
+}
+
 function sessionIdOf(context) {
   if (context === undefined || context === null) return ''
   const agent = context.agent
@@ -179,7 +186,8 @@ export function apply(ctx, config) {
   let loaded = false
   let loading = null
   let writing = Promise.resolve()
-  let gateInstalled = false
+  /** agent -> { names, key, dispose }：每个 agent 当前生效的 restrict 句柄。 */
+  const restrictions = new Map()
   let schemaCacheAt = 0
   let schemaCacheAll = null
   const schemaCacheBySession = new Map()
@@ -383,27 +391,28 @@ export function apply(ctx, config) {
     }
     state = { ...state, version: STATE_VERSION, sessions: pruneSessions(sessions), pending: emptyPending() }
     void persist()
+    sweepRestrictions()
   }
 
   /**
    * 生效的隐藏集合：显式会话记录 > 父会话继承 > pending（一次性） > 新会话默认 > 无。
    * 子代理默认继承父会话，避免「父会话藏了工具、子代理全拿到」的绕过。
    */
-  const resolveHidden = (sessionId, agent, depth = 0) => {
+  const resolveHidden = (sessionId, agent, depth = 0, consume = true) => {
     const record = sessionRecord(sessionId)
     if (record !== undefined) return { names: cleanNames(record.hiddenTools), source: 'session' }
     const live = agent === undefined || agent === null ? agentOf(sessionId) : agent
     if (subagentPolicy !== 'all' && depth < MAX_INHERIT_DEPTH) {
       const parent = parentOf(live)
       if (parent.length > 0) {
-        const inherited = resolveHidden(parent, agentOf(parent), depth + 1)
+        const inherited = resolveHidden(parent, agentOf(parent), depth + 1, consume)
         if (inherited.names.length > 0 || inherited.source === 'session') return { names: inherited.names, source: 'parent', parentSession: parent }
       }
     }
     const pending = pendingRecord()
     if (pending !== undefined && pendingApply(live, pending)) {
       const names = cleanNames(pending.hiddenTools)
-      consumePending(sessionId, names)
+      if (consume) consumePending(sessionId, names)
       return { names, source: 'pending' }
     }
     if (defaultsApply(live)) return { names: defaultNames(), source: 'default' }
@@ -442,51 +451,60 @@ export function apply(ctx, config) {
     return undefined
   }
 
-  const installToolGate = () => {
-    if (gateInstalled) return true
-    const proxy = ctx.tools
-    if (proxy === undefined || proxy === null) return false
-    const tools = (cordisSymbols && cordisSymbols.original && proxy[cordisSymbols.original]) || proxy
-    const original = tools.resolve
-    if (typeof original !== 'function') {
-      log('warn', 'tools.resolve unavailable; per-session gate disabled')
-      return false
+  const liveAgents = () => {
+    try {
+      const agents = typeof ctx.get === 'function' ? ctx.get('agents') : undefined
+      if (agents === undefined || agents === null || typeof agents.list !== 'function') return []
+      const list = agents.list()
+      return Array.isArray(list) ? list.filter((entry) => entry !== null && entry !== undefined) : []
+    } catch (error) {
+      log('warn', 'agent listing failed', error)
+      return []
     }
+  }
 
-    let active = true
-    const wrapped = async function resolveWithSessionGate(context) {
-      const resolved = await original.call(this, context)
-      if (!active) return resolved
-      await ensureLoaded().catch(() => {})
-      const hidden = hiddenSet(sessionIdOf(context), context.agent)
-      if (hidden.size === 0) return resolved
-      let allowed = null
-      try {
-        allowed = new Set()
-        for (const toolName of resolved.view(context.agent).keys()) if (!hidden.has(toolName)) allowed.add(toolName)
-      } catch (error) {
-        log('warn', 'tool admission failed; retaining host selection', error)
-        return resolved
-      }
-      return Object.freeze({
-        dispose: () => resolved.dispose(),
-        view: (scope) => {
-          const next = new Map()
-          for (const [toolName, definition] of resolved.view(scope)) if (allowed.has(toolName)) next.set(toolName, definition)
-          return next
-        },
-      })
-    }
+  const namesKey = (names) => names.slice().sort().join('\u0000')
 
-    tools.resolve = wrapped
-    gateInstalled = true
-    if (typeof ctx.effect === 'function') {
-      ctx.effect(() => () => {
-        active = false
-        if (tools.resolve === wrapped) tools.resolve = original
-      }, 'session-plugin-picker: restore tool admission')
+  /** 把一个 agent 的隐藏集落到它的 scope 上：集合没变不动，变了先撤旧的 restriction。 */
+  const applyRestriction = (agent, names) => {
+    if (agent === null || agent === undefined) return
+    const key = namesKey(names)
+    const current = restrictions.get(agent)
+    if (current !== undefined && current.key === key) return
+    if (current !== undefined) {
+      try { current.dispose() } catch {}
+      restrictions.delete(agent)
     }
-    return true
+    if (names.length === 0) return
+    const scoped = agent.ctx && agent.ctx.tools
+    if (scoped === null || scoped === undefined || typeof scoped.restrict !== 'function') {
+      log('warn', 'agent ctx tools.restrict unavailable; session gate skipped')
+      return
+    }
+    try {
+      restrictions.set(agent, { key, names, dispose: scoped.restrict({ deny: names }) })
+    } catch (error) {
+      log('warn', 'tools.restrict() failed', error)
+    }
+  }
+
+  const releaseRestriction = (agent) => {
+    const current = restrictions.get(agent)
+    if (current === undefined) return
+    try { current.dispose() } catch {}
+    restrictions.delete(agent)
+  }
+
+  /** 状态或 agent 集合变化后重算：在线的收紧到当前隐藏集，消失的释放。 */
+  const sweepRestrictions = () => {
+    const live = liveAgents()
+    for (const agent of live) {
+      const session = agent.session
+      const sid = session && typeof session.id === 'string' ? session.id : ''
+      applyRestriction(agent, resolveHidden(sid, agent, 0, false).names)
+    }
+    for (const agent of Array.from(restrictions.keys())) if (live.indexOf(agent) < 0) releaseRestriction(agent)
+    return live.length
   }
 
   const invalidateSchemas = () => {
@@ -505,9 +523,10 @@ export function apply(ctx, config) {
     }
     const agent = agentOf(sessionId)
     if (agent !== undefined) {
-      try { for (const schema of ctx.tools.schemas(agent)) {
-        const toolName = typeof schema.name === 'string' ? schema.name : ''
-        if (toolName.length > 0 && !seen.has(toolName)) seen.set(toolName, schema)
+      try { for (const definition of ctx.tools.getAll(agent)) {
+        const schema = schemasFrom(definition)
+        if (schema === null) continue
+        if (!seen.has(schema.name)) seen.set(schema.name, schema)
       } } catch {}
     }
     if (fresh) schemaCacheBySession.set(key, seen)
@@ -518,19 +537,18 @@ export function apply(ctx, config) {
   const collectAllSchemas = () => {
     if (schemaCacheAll !== null && schemaCacheAt > 0 && Date.now() - schemaCacheAt < SCHEMA_CACHE_MS) return schemaCacheAll
     const seen = new Map()
-    const add = (schema) => {
-      if (schema === null || typeof schema !== 'object') return
-      const toolName = typeof schema.name === 'string' ? schema.name : ''
-      if (toolName.length === 0 || seen.has(toolName)) return
-      seen.set(toolName, schema)
+    const add = (definition) => {
+      const schema = schemasFrom(definition)
+      if (schema === null || seen.has(schema.name)) return
+      seen.set(schema.name, schema)
     }
-    try { for (const schema of ctx.tools.schemas()) add(schema) } catch (error) { log('warn', 'tools.schemas() failed', error) }
+    try { for (const definition of ctx.tools.getAll()) add(definition) } catch (error) { log('warn', 'tools.getAll() failed', error) }
     try {
       const agents = typeof ctx.get === 'function' ? ctx.get('agents') : undefined
       if (agents !== undefined && agents !== null && typeof agents.list === 'function') {
         for (const agent of agents.list() ?? []) {
           if (agent === undefined || agent === null) continue
-          try { for (const schema of ctx.tools.schemas(agent)) add(schema) } catch {}
+          try { for (const definition of ctx.tools.getAll(agent)) add(definition) } catch {}
         }
       }
     } catch (error) { log('warn', 'agent schemas failed', error) }
@@ -671,6 +689,7 @@ export function apply(ctx, config) {
     state = { ...state, version: STATE_VERSION, sessions: pruneSessions({ ...sessions, [key]: next }) }
     await persist()
     invalidateSchemas()
+    sweepRestrictions()
     return describe(sessionId)
   }
 
@@ -683,6 +702,7 @@ export function apply(ctx, config) {
     state = { ...state, version: STATE_VERSION, sessions }
     await persist()
     invalidateSchemas()
+    sweepRestrictions()
     return describe(sessionId)
   }
 
@@ -694,6 +714,7 @@ export function apply(ctx, config) {
     }
     await persist()
     invalidateSchemas()
+    sweepRestrictions()
     return describe('')
   }
 
@@ -707,6 +728,7 @@ export function apply(ctx, config) {
     pendingConsumed.clear()
     await persist()
     invalidateSchemas()
+    sweepRestrictions()
     return pendingView()
   }
 
@@ -714,6 +736,7 @@ export function apply(ctx, config) {
     state = { ...state, version: STATE_VERSION, pending: emptyPending() }
     pendingConsumed.clear()
     await persist()
+    sweepRestrictions()
     return pendingView()
   }
 
@@ -918,9 +941,29 @@ export function apply(ctx, config) {
     }
   }
 
-  installToolGate()
+  /** agent 一上线就先按当前状态收紧；agent/created 是串行监听，赶在首步之前。 */
+  ctx.on('agent/created', (payload) => {
+    const agent = payload !== null && typeof payload === 'object' && payload.agent !== undefined ? payload.agent : payload
+    void ensureLoaded().then(() => {
+      if (agent === null || agent === undefined) { sweepRestrictions(); return }
+      const session = agent.session
+      const sid = session && typeof session.id === 'string' ? session.id : ''
+      applyRestriction(agent, resolveHidden(sid, agent).names)
+    }).catch(() => {})
+  })
+
+  ctx.on('agent/disposed', (payload) => {
+    const agent = payload !== null && typeof payload === 'object' && payload.agent !== undefined ? payload.agent : payload
+    if (agent === null || agent === undefined) { sweepRestrictions(); return }
+    releaseRestriction(agent)
+  })
+
+  ctx.effect(() => () => {
+    for (const agent of Array.from(restrictions.keys())) releaseRestriction(agent)
+  }, 'session-plugin-picker: release session gates')
+
   installSubagentTool()
-  void ensureLoaded().catch(() => {})
+  void ensureLoaded().then(() => { sweepRestrictions() }).catch(() => {})
   mountRoute()
   log('info', 'session plugin picker ready')
 }

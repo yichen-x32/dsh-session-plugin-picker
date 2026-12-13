@@ -7,30 +7,50 @@ const stateFile = join(mkdtempSync(join(tmpdir(), 'dsp-')), 'state.json')
 const toolNames = ['video_index', 'run_code', 'web_search', 'meta_search']
 let route = null
 const headers = new Map()
-const originalResolve = async function () {
-  return Object.freeze({
-    dispose() {},
-    view() { return new Map(toolNames.map((n) => [n, { name: n }])) },
-  })
-}
+const registered = []
+const createdListeners = []
+const liveAgents = []
+const agentCache = new Map()
+const restrictionOf = new Map()
 const tools = {
-  resolve: originalResolve,
-  schemas() { return toolNames.map((n) => ({ name: n, description: 'desc of ' + n })) },
-  get() { return undefined },
+  getAll() { return toolNames.map((n) => ({ name: n, description: 'desc of ' + n, parameters: { type: 'object' } })) },
+  register(def) { registered.push(def); return () => {} },
+}
+/** 0.3 的会话级屏蔽：agent.ctx.tools.restrict({ deny }) 返回撤销句柄。 */
+const makeAgent = (sid) => {
+  const header = headers.get(sid) || { id: sid, createdAt: 1000 }
+  const agent = { session: { id: sid, header } }
+  const record = { deny: new Set(), disposeCount: 0 }
+  agent.ctx = {
+    tools: {
+      restrict(filter) {
+        record.deny = new Set(Array.isArray(filter.deny) ? filter.deny : [])
+        restrictionOf.set(agent, record)
+        return () => { record.disposeCount += 1; record.deny = new Set(); restrictionOf.delete(agent) }
+      },
+    },
+  }
+  return agent
+}
+const agentFor = (sid) => {
+  if (agentCache.has(sid)) return agentCache.get(sid)
+  const agent = makeAgent(sid)
+  agentCache.set(sid, agent)
+  liveAgents.push(agent)
+  for (const listener of createdListeners) listener({ agent, source: 'user' })
+  return agent
 }
 const ctx = {
   tools,
+  on(event, listener) { if (event === 'agent/created') createdListeners.push(listener) },
   inject(deps, cb) {
     cb({ get: (k) => (k === 'webServer' ? { register(def) { route = def; return () => {} } } : undefined) })
   },
   get(k) {
     if (k === 'agents') {
       return {
-        get(sid) {
-          const header = headers.get(sid) || { id: sid, createdAt: 1000 }
-          return { session: { id: sid, header } }
-        },
-        list() { return [] },
+        get(sid) { return agentFor(sid) },
+        list() { return liveAgents.slice() },
       }
     }
     if (k === 'logger') return { info() {}, warn(...args) { console.log('WARN', ...args) } }
@@ -50,9 +70,13 @@ const expect = (label, actual, wanted) => {
 }
 
 console.log('name/inject:', name, JSON.stringify(inject))
-expect('gate installed', tools.resolve !== originalResolve, true)
-
-const viewOf = async (sid) => [...(await tools.resolve({ agent: { session: { id: sid, header: headers.get(sid) || { id: sid, createdAt: 1000 } } } })).view().keys()].join(',')
+const viewOf = async (sid) => {
+  const agent = agentFor(sid)
+  await new Promise((r) => setTimeout(r, 0))
+  const record = restrictionOf.get(agent)
+  const deny = record === undefined ? new Set() : record.deny
+  return toolNames.filter((n) => !deny.has(n)).join(',')
+}
 const call = async (payload, method = 'POST') => {
   const body = method === 'POST' ? JSON.stringify(payload) : ''
   const req = {
@@ -88,6 +112,7 @@ const toggled = await call({ session: 'S1', toggle: 'video_index' })
 expect('S1 hiddenCount', toggled.hiddenCount, 1)
 expect('S1 hiddenTools', JSON.stringify(toggled.hiddenTools), '["video_index"]')
 expect('S1 after', await viewOf('S1'), 'run_code,web_search,meta_search')
+expect('S1 gate installed', restrictionOf.get(agentCache.get('S1')) !== undefined, true)
 expect('S2 untouched', await viewOf('S2'), 'video_index,run_code,web_search,meta_search')
 const allOff = await call({ session: 'S1', hidden: toggled.tools.map((t) => t.name) })
 expect('reserved kept', JSON.stringify(allOff.tools.filter((t) => !t.hidden).map((t) => t.name)), '[]')
